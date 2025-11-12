@@ -1,0 +1,14 @@
+artifact_uri: mlflow-artifacts:/684480766377746206/0f672457309f42edb9ccf5257eff5666/artifacts
+end_time: 1762804809660
+entry_point_name: ''
+experiment_id: '684480766377746206'
+lifecycle_stage: active
+run_id: 0f672457309f42edb9ccf5257eff5666
+run_name: kindly-bee-877
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1762804809571
+status: 4
+tags: []
+user_id: Lucas Soares

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: var-api, namespace: {{ .Values.global.namespace }} }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: var-dsscore, namespace: {{ .Values.global.namespace }} }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: var-vision, namespace: {{ .Values.global.namespace }} }

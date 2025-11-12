@@ -1,0 +1,44 @@
+# ============================================================================
+# 3. pod-disruption-budgets.yaml
+# ============================================================================
+# PDB prevents cluster evictions from disrupting VAR DSS
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: var-api-pdb
+  namespace: var-maracana
+spec:
+  minAvailable: 2  # At least 2 pods must be available
+  selector:
+    matchLabels:
+      app: var-api
+  unhealthyPodEvictionPolicy: "IfHealthyBudget"
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: var-dsscore-pdb
+  namespace: var-maracana
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: var-dsscore
+  unhealthyPodEvictionPolicy: "IfHealthyBudget"
+
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: var-vision-pdb
+  namespace: var-maracana
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: var-vision
+  unhealthyPodEvictionPolicy: "IfHealthyBudget"
+
+---

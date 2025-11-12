@@ -1,0 +1,14 @@
+artifact_uri: mlflow-artifacts:/684480766377746206/e64aaa10ceb54d5fa6ce61467869feb3/artifacts
+end_time: 1762804388935
+entry_point_name: ''
+experiment_id: '684480766377746206'
+lifecycle_stage: active
+run_id: e64aaa10ceb54d5fa6ce61467869feb3
+run_name: languid-mule-463
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1762804388681
+status: 4
+tags: []
+user_id: Lucas Soares

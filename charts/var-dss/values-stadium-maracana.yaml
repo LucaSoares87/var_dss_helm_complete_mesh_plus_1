@@ -1,0 +1,19 @@
+global:
+  namespace: "var-maracana"
+  stadium: "Maracana"
+  s3:
+    featureBucket: "s3://cbf-features-maracana/"
+    modelBucket: "s3://cbf-models/"
+    endpointHost: "minio-maracana.cbf.example.com"
+  signalThreshold: 0.87
+mesh:
+  traffic:
+    canaryWeightPredict: 10
+    mirrorPredict: false
+vision:
+  replicas: 2
+  resources:
+    limits:
+      nvidia.com/gpu: 2
+api: { replicas: 3 }
+dsscore: { replicas: 3 }

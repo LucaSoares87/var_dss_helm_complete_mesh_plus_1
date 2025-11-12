@@ -1,0 +1,130 @@
+# ============================================================================
+# docker-compose.yml - MVP Local Setup com PostgreSQL + Redis
+# Ferramentas gratuitas: PostgreSQL, Redis, PgAdmin
+# ============================================================================
+
+version: '3.8'
+
+services:
+  # ===== API FastAPI =====
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: var-dss-api
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://var_user:var_password@postgres:5432/var_dss_db
+      - REDIS_URL=redis://redis:6379
+      - MODEL_PATH=/app/models/current_model.pt
+      - YOLO_MODEL=yolov8n.pt
+    volumes:
+      - ./app:/app/app
+      - ./models:/app/models
+      - ./data/uploads:/app/data/uploads
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - var-network
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+
+  # ===== PostgreSQL Database =====
+  postgres:
+    image: postgres:16-alpine
+    container_name: var-dss-postgres
+    environment:
+      POSTGRES_USER: var_user
+      POSTGRES_PASSWORD: var_password
+      POSTGRES_DB: var_dss_db
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    networks:
+      - var-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U var_user -d var_dss_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===== Redis Cache =====
+  redis:
+    image: redis:7-alpine
+    container_name: var-dss-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - var-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===== PgAdmin (Gerenciador PostgreSQL) =====
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: var-dss-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@var-dss.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - var-network
+    restart: unless-stopped
+    depends_on:
+      - postgres
+
+  # ===== Jupyter Notebook (opcional - para análise) =====
+  jupyter:
+    image: jupyter/scipy-notebook:latest
+    container_name: var-dss-jupyter
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./notebooks:/home/jovyan/work
+      - ./data:/home/jovyan/data
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+    networks:
+      - var-network
+    restart: unless-stopped
+    command: jupyter lab --ip=0.0.0.0 --allow-root
+
+volumes:
+  postgres_data:
+  redis_data:
+  pgadmin_data:
+
+networks:
+  var-network:
+    driver: bridge
+
+# ============================================================================
+# COMO USAR:
+# docker-compose up -d                  # Subir tudo
+# docker-compose logs -f                # Ver logs
+# docker-compose ps                     # Status
+# docker-compose down                   # Derrubar
+#
+# Acessar:
+# API:       http://localhost:8000
+# PgAdmin:   http://localhost:5050 (admin@var-dss.local / admin)
+# Jupyter:   http://localhost:8888
+# PostgreSQL: localhost:5432
+# Redis:     localhost:6379
+# ============================================================================

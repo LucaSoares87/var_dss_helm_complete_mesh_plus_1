@@ -1,0 +1,240 @@
+# ============================================================================
+# VAR DSS - Airflow DAG for MLOps Orchestration
+# File: ml-training/config/airflow-dags.yaml
+# Description: Automated ML pipeline with data validation, training, eval, registration
+# ============================================================================
+
+apiVersion: airflow.apache.org/v1beta1
+kind: DAG
+metadata:
+  name: var-dss-retraining-pipeline
+  namespace: airflow
+spec:
+  owner: ml-ops-team
+  description: "VAR DSS automated retraining pipeline with governance"
+  schedule_interval: "@daily"
+  start_date: 2025-10-19
+  catchup: false
+  tags:
+    - var-dss
+    - ml-pipeline
+    - production
+
+  tasks:
+    # ========== TASK 1: Check New Labels ==========
+    - name: check-new-labels
+      type: python_operator
+      task_id: check_new_labels
+      description: "Check if new labeled data exists (>500 samples per class)"
+      python_callable: |
+        def check_labels(**context):
+          import psycopg2
+          conn = psycopg2.connect(
+            host="postgres", user="var_user", password="{{ var.value.db_password }}", database="var_db"
+          )
+          cursor = conn.cursor()
+          cursor.execute(
+            "SELECT COUNT(*) FROM labeled_events WHERE created_at > NOW() - INTERVAL '1 day'"
+          )
+          new_labels = cursor.fetchone()[0]
+          conn.close()
+          
+          if new_labels < 500:
+            raise ValueError(f"Insufficient labels: {new_labels} < 500")
+          
+          context['task_instance'].xcom_push(key='new_labels_count', value=new_labels)
+          print(f"✅ Found {new_labels} new labels")
+
+    # ========== TASK 2: Data Validation ==========
+    - name: data-validation
+      type: python_operator
+      depends_on_past: false
+      task_id: data_validation
+      description: "Validate data quality and schema"
+      python_callable: |
+        def validate_data(**context):
+          import pandas as pd
+          import psycopg2
+          
+          conn = psycopg2.connect(
+            host="postgres", user="var_user", password="{{ var.value.db_password }}", database="var_db"
+          )
+          
+          df = pd.read_sql(
+            "SELECT * FROM aggregate_features WHERE created_at > NOW() - INTERVAL '7 days'",
+            conn
+          )
+          
+          # Check for missing values
+          missing_pct = df.isnull().sum() / len(df)
+          if (missing_pct > 0.05).any():
+            raise ValueError("Missing values exceed 5%")
+          
+          # Check for outliers (IQR method)
+          for col in df.select_dtypes(include=['float64']).columns:
+            Q1 = df[col].quantile(0.25)
+            Q3 = df[col].quantile(0.75)
+            IQR = Q3 - Q1
+            outliers = ((df[col] < (Q1 - 3 * IQR)) | (df[col] > (Q3 + 3 * IQR))).sum()
+            if outliers > len(df) * 0.01:
+              print(f"⚠️  Outliers in {col}: {outliers}")
+          
+          print(f"✅ Data validation passed. Samples: {len(df)}")
+          conn.close()
+
+    # ========== TASK 3: Export Training Data ==========
+    - name: export-training-data
+      type: bash_operator
+      depends_on: [data_validation]
+      task_id: export_training_data
+      description: "Export training data from feature store to Parquet"
+      bash_command: |
+        python /app/scripts/export_training_data.py \
+          --output=/data/{{ ds }}_v1.0.parquet \
+          --split=0.7 \
+          --version={{ ds }}_v1.0
+        
+        if [ $? -eq 0 ]; then
+          echo "✅ Training data exported successfully"
+        else
+          echo "❌ Failed to export training data"
+          exit 1
+        fi
+
+    # ========== TASK 4: Train Model ==========
+    - name: train-model
+      type: kubernetes_pod_operator
+      depends_on: [export_training_data]
+      task_id: train_model
+      description: "Train LSTM+MLP model with MLflow tracking"
+      
+      image: "ghcr.io/your-org/var-dss-trainer:latest"
+      namespace: "airflow-tasks"
+      in_cluster: true
+      
+      cmds:
+        - "python"
+      args:
+        - "/app/ml-training/training_pipeline.py"
+        - "--config=/app/ml-training/config/training-config.yaml"
+        - "--dataset-version={{ ds }}_v1.0"
+        - "--mlflow-uri=http://mlflow:5000"
+      
+      resources:
+        requests:
+          memory: "8Gi"
+          cpu: "4"
+          nvidia.com/gpu: "1"
+        limits:
+          memory: "16Gi"
+          cpu: "8"
+          nvidia.com/gpu: "1"
+      
+      env_vars:
+        MLFLOW_TRACKING_URI: "http://mlflow:5000"
+        CUDA_VISIBLE_DEVICES: "0"
+
+    # ========== TASK 5: Evaluate Model ==========
+    - name: evaluate-model
+      type: python_operator
+      depends_on: [train_model]
+      task_id: evaluate_model
+      description: "Evaluate model metrics and compare with baseline"
+      python_callable: |
+        def evaluate(**context):
+          import mlflow
+          import numpy as np
+          
+          # Get latest model metrics from MLflow
+          client = mlflow.tracking.MlflowClient(tracking_uri="http://mlflow:5000")
+          exp = client.get_experiment_by_name("var-dss-handball-detection")
+          
+          runs = client.search_runs(
+            experiment_ids=[exp.experiment_id],
+            order_by=["start_time DESC"],
+            max_results=1
+          )
+          
+          if not runs:
+            raise ValueError("No runs found")
+          
+          run = runs[0]
+          metrics = run.data.metrics
+          
+          # Check thresholds
+          if metrics.get('test_f1_macro', 0) < 0.85:
+            raise ValueError(f"F1-score too low: {metrics['test_f1_macro']}")
+          
+          if metrics.get('test_accuracy', 0) < 0.87:
+            raise ValueError(f"Accuracy too low: {metrics['test_accuracy']}")
+          
+          print(f"✅ Model evaluation passed")
+          print(f"   F1-score: {metrics['test_f1_macro']:.4f}")
+          print(f"   Accuracy: {metrics['test_accuracy']:.4f}")
+          
+          context['task_instance'].xcom_push(key='model_metrics', value=metrics)
+
+    # ========== TASK 6: Register Model ==========
+    - name: register-model
+      type: python_operator
+      depends_on: [evaluate_model]
+      task_id: register_model
+      description: "Register validated model in MLflow registry"
+      python_callable: |
+        def register(**context):
+          import mlflow
+          from datetime import datetime
+          
+          client = mlflow.tracking.MlflowClient(tracking_uri="http://mlflow:5000")
+          
+          # Get latest run
+          exp = client.get_experiment_by_name("var-dss-handball-detection")
+          runs = client.search_runs(
+            experiment_ids=[exp.experiment_id],
+            order_by=["start_time DESC"],
+            max_results=1
+          )
+          
+          run_id = runs[0].info.run_id
+          model_uri = f"runs:/{run_id}/models"
+          
+          # Register in Model Registry
+          model_version = client.create_model_version(
+            name="var-handball-detector",
+            source=model_uri,
+            description=f"VAR DSS handball detector v{{ ds }}",
+            stage="Staging",
+            tags={
+              "dataset_version": "{{ ds }}_v1.0",
+              "trainer": "airflow",
+              "approval_status": "pending"
+            }
+          )
+          
+          print(f"✅ Model registered: {model_version.name} v{model_version.version}")
+
+    # ========== TASK 7: Performance Tests ==========
+    - name: performance-tests
+      type: kubernetes_pod_operator
+      depends_on: [register_model]
+      task_id: performance_tests
+      description: "Run load tests (50 VUs, 5 min)"
+      
+      image: "grafana/k6:latest"
+      namespace: "airflow-tasks"
+      in_cluster: true
+      
+      cmds:
+        - "k6"
+      args:
+        - "run"
+        - "/tests/loadtest.js"
+        - "--vus=50"
+        - "--duration=5m"
+      
+      resources:
+        requests:
+          memory: "512Mi"
+          cpu: "500m"
+
+    # ========

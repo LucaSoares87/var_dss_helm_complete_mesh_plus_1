@@ -1,0 +1,110 @@
+# ============================================================================
+# 1. training-config.yaml
+# ============================================================================
+# Configuration for ML training pipeline
+# Usage: python training_pipeline.py --config training-config.yaml
+
+training:
+  # Data configuration
+  data_dir: "./data"
+  feature_store_url: "postgresql://user:pass@postgres:5432/features_db"
+  dataset_cache_ttl: 3600  # seconds
+  
+  # Model architecture
+  model_type: "lstm_mlp"  # or "3d_cnn"
+  lstm_units: 256
+  dropout: 0.3
+  l2_regularization: 0.001
+  
+  # Training hyperparameters
+  batch_size: 32
+  epochs: 100
+  learning_rate: 0.001
+  early_stopping_patience: 15
+  reduce_lr_patience: 5
+  reduce_lr_factor: 0.5
+  
+  # Data augmentation
+  augmentation:
+    enabled: true
+    rotation_degrees: 5
+    zoom_range: [0.9, 1.1]
+    brightness_range: 0.1
+    mixup_alpha: 0.2
+  
+  # Cross-validation
+  cv:
+    enabled: true
+    n_splits: 5
+    stratified: true
+  
+  # Class weights (to handle imbalance)
+  class_weights: "auto"  # or explicit dict
+
+mlflow:
+  tracking_uri: "http://mlflow-server:5000"
+  experiment_name: "var-dss-handball-detection"
+  registry_uri: "postgresql://user:pass@postgres:5432/mlflow_db"
+  
+  model_registry:
+    name: "var-handball-detector"
+    description: "LSTM + MLP classifier for handball detection"
+    tags:
+      - "production"
+      - "var-dss"
+      - "computer-vision"
+
+feature_engineering:
+  temporal_window_frames: 30
+  feature_normalization: "standard_scaler"
+  
+  features:
+    - name: "arm_velocity_m_s"
+      type: "float"
+      min_value: 0.0
+      max_value: 5.0
+    
+    - name: "ball_proximity_m"
+      type: "float"
+      min_value: 0.0
+      max_value: 3.0
+    
+    - name: "player_height_px"
+      type: "int"
+      min_value: 50
+      max_value: 300
+    
+    - name: "touch_height_m"
+      type: "float"
+      min_value: 0.0
+      max_value: 2.5
+    
+    - name: "in_penalty_box"
+      type: "bool"
+    
+    - name: "velocity_vector_x"
+      type: "float"
+      min_value: -3.0
+      max_value: 3.0
+    
+    - name: "velocity_vector_y"
+      type: "float"
+      min_value: -3.0
+      max_value: 3.0
+
+validation:
+  test_size: 0.15
+  val_size: 0.15
+  train_size: 0.70
+  random_state: 42
+
+output:
+  model_save_dir: "./models"
+  artifact_dir: "./artifacts"
+  log_dir: "./logs"
+  save_checkpoint: true
+  checkpoint_metric: "val_f1_score"
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

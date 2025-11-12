@@ -1,0 +1,61 @@
+# ============================================================================
+# 1. mesh-resilience.yaml
+# ============================================================================
+# Istio traffic policies for circuit breaking, retries, timeouts
+
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: var-api-resilience
+  namespace: var-maracana
+spec:
+  host: var-api.var-maracana.svc.cluster.local
+  trafficPolicy:
+    # Connection pooling
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 5s
+      http:
+        http1MaxPendingRequests: 50
+        http2MaxRequests: 100
+        maxRequestsPerConnection: 2
+        http2UpgradePolicy: UPGRADE
+        idleTimeout: 30s
+    
+    # Outlier detection
+    outlierDetection:
+      consecutive5xx: 3
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+      minRequestVolume: 10
+      splitExternalLocalOriginErrors: true
+      consecutiveLocalOriginFailure: 5
+      consecutiveGatewayErrors: 5
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: var-dsscore-resilience
+  namespace: var-maracana
+spec:
+  host: var-dsscore.var-maracana.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 50
+        connectTimeout: 10s  # Longer for GPU ops
+      http:
+        http1MaxPendingRequests: 30
+        http2MaxRequests: 50
+        idleTimeout: 60s
+    
+    outlierDetection:
+      consecutive5xx: 2
+      interval: 10s
+      baseEjectionTime: 60s
+      maxEjectionPercent: 50
+      minRequestVolume: 5
+
+---

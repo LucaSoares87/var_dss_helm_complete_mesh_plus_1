@@ -1,0 +1,42 @@
+{{- /* pega o namespace do values ou, se não tiver, o do release */ -}}
+{{- $ns := default .Release.Namespace .Values.global.namespace }}
+
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: var-dss-gateway
+  namespace: istio-system
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - {{ .Values.ingress.host | quote }}
+
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: var-api-vs
+  namespace: {{ $ns }}
+spec:
+  hosts:
+    - {{ .Values.ingress.host | quote }}
+  gateways:
+    - istio-system/var-dss-gateway
+  http:
+    - name: api
+      match:
+        - uri:
+            prefix: "/"
+      route:
+        - destination:
+            host: var-api.{{ $ns }}.svc.cluster.local
+            port:
+              number: 80
+          weight: 100

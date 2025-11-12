@@ -1,0 +1,245 @@
+# ============================================================================
+# 4. deployments-resilience.yaml
+# ============================================================================
+# Enhanced deployment specs with graceful shutdown and health checks
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: var-api
+  namespace: var-maracana
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5  # Keep last 5 revisions for quick rollback
+  
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0  # Zero downtime
+  
+  selector:
+    matchLabels:
+      app: var-api
+  
+  template:
+    metadata:
+      labels:
+        app: var-api
+        version: "1.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    
+    spec:
+      # Graceful termination
+      terminationGracePeriodSeconds: 30
+      
+      serviceAccountName: var-api
+      
+      # Pod affinity for distribution
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - var-api
+                topologyKey: kubernetes.io/hostname
+      
+      containers:
+        - name: api
+          image: ghcr.io/your-org/var-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+            - name: metrics
+              containerPort: 8001
+              protocol: TCP
+          
+          env:
+            - name: SIGNAL_THRESHOLD
+              value: "0.85"
+            - name: STADIUM
+              value: "maracana"
+            - name: LOG_LEVEL
+              value: "INFO"
+            - name: ENABLE_PROFILING
+              value: "false"
+          
+          envFrom:
+            - secretRef:
+                name: var-api-env
+          
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "800m"
+              memory: "512Mi"
+          
+          # Readiness probe: Is pod ready to receive traffic?
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+            successThreshold: 1
+          
+          # Liveness probe: Is pod still running?
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+            successThreshold: 1
+          
+          # Startup probe: Has app started?
+          startupProbe:
+            httpGet:
+              path: /health/startup
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          
+          # Graceful shutdown hook
+          lifecycle:
+            preStop:
+              exec:
+                # Give time for load balancer to remove this pod
+                command:
+                  - /bin/sh
+                  - -c
+                  - |
+                    sleep 15
+                    kill -TERM 1
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: var-dsscore
+  namespace: var-maracana
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  
+  selector:
+    matchLabels:
+      app: var-dsscore
+  
+  template:
+    metadata:
+      labels:
+        app: var-dsscore
+        version: "1.3.0"
+    
+    spec:
+      terminationGracePeriodSeconds: 45  # Longer for GPU cleanup
+      serviceAccountName: var-dsscore
+      
+      # Node selector for GPU nodes
+      nodeSelector:
+        accelerator: "nvidia"
+      
+      # Toleration for GPU node taint
+      tolerations:
+        - key: "nvidia.com/gpu"
+          operator: "Exists"
+          effect: "NoSchedule"
+      
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - var-dsscore
+                topologyKey: kubernetes.io/hostname
+      
+      containers:
+        - name: dsscore
+          image: ghcr.io/your-org/var-dsscore:1.3.0
+          imagePullPolicy: IfNotPresent
+          
+          ports:
+            - name: http
+              containerPort: 8100
+              protocol: TCP
+          
+          env:
+            - name: TF_CPP_MIN_LOG_LEVEL
+              value: "2"  # Reduce TensorFlow logs
+            - name: CUDA_VISIBLE_DEVICES
+              value: "0"
+          
+          envFrom:
+            - secretRef:
+                name: var-dsscore-env
+          
+          resources:
+            requests:
+              cpu: "2"
+              memory: "4Gi"
+              nvidia.com/gpu: "1"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+              nvidia.com/gpu: "1"
+          
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 2
+          
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - |
+                    sleep 20
+                    # Flush GPU cache
+                    nvidia-smi --query-compute-apps=pid --format=csv,noheader | xargs kill -9 2>/dev/null || true
+                    kill -TERM 1
+
+---

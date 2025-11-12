@@ -1,0 +1,101 @@
+{
+  "title": "VAR API \u2014 RED por rota (com tracing)",
+  "uid": "var-api-red",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Taxa de Requisi\u00e7\u00f5es (/predict)",
+      "targets": [
+        {
+          "expr": "rate(istio_requests_total{destination_workload=\"var-api\", request_operation=\"/predict\"}[5m])"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Erro (% 5xx) (/predict)",
+      "targets": [
+        {
+          "expr": "sum(rate(istio_requests_total{destination_workload=\"var-api\", response_code=~\"5..\", request_operation=\"/predict\"}[5m])) / sum(rate(istio_requests_total{destination_workload=\"var-api\", request_operation=\"/predict\"}[5m])) * 100"
+        }
+      ],
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Dura\u00e7\u00e3o p95 (/predict)",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(istio_request_duration_milliseconds_bucket{destination_workload=\"var-api\", request_operation=\"/predict\"}[5m])) by (le))"
+        }
+      ],
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 8
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Peso Can\u00e1rio (/predict)",
+      "targets": [
+        {
+          "expr": "vector(10)"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 8,
+        "h": 4
+      }
+    },
+    {
+      "type": "table",
+      "title": "Top rotas por erro (%)",
+      "targets": [
+        {
+          "expr": "topk(10, sum(rate(istio_requests_total{response_code=~\"5..\"}[5m])) by (request_operation) / sum(rate(istio_requests_total[5m])) by (request_operation) * 100)"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "trace",
+      "title": "Traces (/predict)",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "pluginVersion": "9.0.0"
+    }
+  ],
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  }
+}

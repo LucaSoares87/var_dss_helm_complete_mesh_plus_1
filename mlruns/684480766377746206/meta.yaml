@@ -1,0 +1,6 @@
+artifact_location: mlflow-artifacts:/684480766377746206
+creation_time: 1762804388380
+experiment_id: '684480766377746206'
+last_update_time: 1762804388380
+lifecycle_stage: active
+name: var-dss-lstm_mlp

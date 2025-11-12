@@ -1,0 +1,407 @@
+# ============================================================================
+# VAR DSS - Prometheus AlertManager Rules
+# File: kubernetes/monitoring/monitoring-alerts.yaml
+# Description: Alert rules for system, ML, and business metrics
+# Date: 2025-10-19
+# Version: 1.0.0
+# ============================================================================
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: var-dss-alerts
+  namespace: monitoring
+  labels:
+    prometheus: kube-prometheus
+    app: var-dss
+spec:
+  groups:
+    # ========================================================================
+    # GROUP 1: System Performance & Latency
+    # ========================================================================
+    - name: var.dss.performance
+      interval: 30s
+      rules:
+        # Alert 1: High Prediction Latency (P95)
+        - alert: VARDSSPredictionLatencyHigh
+          expr: |
+            histogram_quantile(0.95,
+              rate(var_dss_prediction_latency_ms_bucket[5m])
+            ) > 1500
+          for: 5m
+          labels:
+            severity: warning
+            component: dss-core
+            stadium: "{{ $labels.stadium }}"
+          annotations:
+            summary: "VAR DSS prediction latency too high"
+            description: "P95 latency: {{ $value }}ms (threshold: 1500ms)"
+            runbook: "https://wiki.cbf.example.com/var-dss/runbooks/latency"
+            dashboard: "http://grafana:3000/d/var-api-red"
+
+        # Alert 2: Critical Latency (P99)
+        - alert: VARDSSPredictionLatencyCritical
+          expr: |
+            histogram_quantile(0.99,
+              rate(var_dss_prediction_latency_ms_bucket[5m])
+            ) > 3000
+          for: 2m
+          labels:
+            severity: critical
+            component: dss-core
+          annotations:
+            summary: "VAR DSS CRITICAL latency spike detected"
+            description: "P99 latency: {{ $value }}ms (critical threshold: 3000ms)"
+            action: "Immediate scaling or investigation required"
+            runbook: "kubectl top pods -n var-maracana"
+
+        # Alert 3: Error Rate High (5xx errors > 5%)
+        - alert: VARDSSErrorRateHigh
+          expr: |
+            (sum(rate(var_dss_requests_total{status=~"5.."}[5m]))
+             / sum(rate(var_dss_requests_total[5m]))
+            ) > 0.05
+          for: 2m
+          labels:
+            severity: critical
+            component: dss-core
+            stadium: "{{ $labels.stadium }}"
+          annotations:
+            summary: "VAR DSS error rate exceeds critical threshold"
+            description: "Error rate: {{ $value | humanizePercentage }} (threshold: 5%)"
+            action: "Check dss-core logs: kubectl logs -n var-maracana deployment/var-dsscore --tail=100"
+            dashboard: "http://grafana:3000/d/var-api-red"
+
+        # Alert 4: 4xx Client Errors High
+        - alert: VARDSSClientErrorsHigh
+          expr: |
+            (sum(rate(var_dss_requests_total{status=~"4.."}[5m]))
+             / sum(rate(var_dss_requests_total[5m]))
+            ) > 0.10
+          for: 5m
+          labels:
+            severity: warning
+            component: dss-api
+          annotations:
+            summary: "VAR DSS client errors elevated"
+            description: "4xx error rate: {{ $value | humanizePercentage }}"
+            action: "Check API request validation"
+
+    # ========================================================================
+    # GROUP 2: Machine Learning Health & Monitoring
+    # ========================================================================
+    - name: var.dss.ml
+      interval: 30s
+      rules:
+        # Alert 5: Model Confidence Degraded
+        - alert: ModelConfidenceDegraded
+          expr: |
+            var_dss_model_confidence_avg < 0.70
+          for: 5m
+          labels:
+            severity: warning
+            component: dss-model
+            stadium: "{{ $labels.stadium }}"
+          annotations:
+            summary: "Model confidence degraded below acceptable threshold"
+            description: "Average confidence: {{ $value | humanizePercentage }} (threshold: 70%)"
+            action: "Consider retraining or switching to manual review mode"
+            dashboard: "http://grafana:3000/d/var-model-metrics"
+
+        # Alert 6: Feature Drift Detected
+        - alert: FeatureDriftDetected
+          expr: |
+            var_dss_feature_drift_detected > 0
+          for: 10m
+          labels:
+            severity: warning
+            component: dss-monitoring
+            feature: "{{ $labels.feature }}"
+          annotations:
+            summary: "Feature drift detected in {{ $labels.feature }}"
+            description: "KL divergence exceeded threshold - data distribution may have shifted"
+            action: "Review feature distribution and consider retraining"
+            suggestion: "Run: airflow dags trigger var-dss-retraining-pipeline"
+
+        # Alert 7: Model Accuracy Degradation
+        - alert: ModelAccuracyDegraded
+          expr: |
+            var_dss_model_accuracy < 0.87
+          for: 15m
+          labels:
+            severity: warning
+            component: dss-model
+          annotations:
+            summary: "Model accuracy below acceptable threshold"
+            description: "Current accuracy: {{ $value | humanizePercentage }} (threshold: 87%)"
+            action: "Schedule retraining or investigate data quality"
+
+        # Alert 8: Handball Detection Recall Low (Critical Business Metric)
+        - alert: HandballDetectionRecallLow
+          expr: |
+            var_dss_recall{class="handball_intentional"} < 0.80
+          for: 10m
+          labels:
+            severity: critical
+            component: dss-model
+          annotations:
+            summary: "Handball detection recall critically low"
+            description: "Recall: {{ $value | humanizePercentage }} (critical threshold: 80%)"
+            action: "PRIORITY: Immediate retraining needed - critical business metric"
+
+        # Alert 9: Model Version Stale
+        - alert: ModelVersionStale
+          expr: |
+            (time() - var_dss_model_last_updated_timestamp) > 2592000
+          for: 1h
+          labels:
+            severity: warning
+            component: dss-model
+          annotations:
+            summary: "Production model not updated in 30+ days"
+            description: "Days since last update: {{ $value | humanizeDuration }}"
+            action: "Schedule monthly retraining"
+
+    # ========================================================================
+    # GROUP 3: Infrastructure & Kubernetes Resources
+    # ========================================================================
+    - name: var.dss.infrastructure
+      interval: 30s
+      rules:
+        # Alert 10: GPU Memory Critical
+        - alert: GPUMemoryHigh
+          expr: |
+            (nvidia_gpu_memory_used_mb / nvidia_gpu_memory_total_mb) > 0.85
+          for: 2m
+          labels:
+            severity: warning
+            component: gpu-resource
+            gpu_index: "{{ $labels.gpu_index }}"
+          annotations:
+            summary: "GPU memory usage critical"
+            description: "GPU {{ $labels.gpu_index }} at {{ $value | humanizePercentage }}"
+            action: "Check for VRAM leak or scale to additional GPU"
+
+        # Alert 11: Pod Crash Loop
+        - alert: PodCrashLooping
+          expr: |
+            rate(kube_pod_container_status_restarts_total{pod=~"var-.*"}[15m]) > 0.1
+          for: 5m
+          labels:
+            severity: critical
+            component: kubernetes
+            pod: "{{ $labels.pod }}"
+            namespace: "{{ $labels.namespace }}"
+          annotations:
+            summary: "Pod {{ $labels.pod }} crashing repeatedly"
+            description: "Restart rate: {{ $value }}/sec"
+            action: "kubectl describe pod {{ $labels.pod }} -n {{ $labels.namespace }}"
+
+        # Alert 12: Node Not Ready
+        - alert: KubernetesNodeNotReady
+          expr: |
+            kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            component: kubernetes
+            node: "{{ $labels.node }}"
+          annotations:
+            summary: "Kubernetes node not ready"
+            description: "Node {{ $labels.node }} is unavailable"
+            action: "kubectl describe node {{ $labels.node }}"
+
+        # Alert 13: Persistent Volume Full
+        - alert: PersistentVolumeFull
+          expr: |
+            (kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) > 0.90
+          for: 5m
+          labels:
+            severity: warning
+            component: storage
+            volume: "{{ $labels.persistentvolumeclaim }}"
+          annotations:
+            summary: "Persistent volume nearly full"
+            description: "Usage: {{ $value | humanizePercentage }}"
+            action: "Increase volume size or clean up old data"
+
+        # Alert 14: High CPU Usage
+        - alert: HighCPUUsage
+          expr: |
+            (sum(rate(container_cpu_usage_seconds_total{pod=~"var-.*"}[5m])) by (pod)) > 0.8
+          for: 10m
+          labels:
+            severity: warning
+            component: cpu-resource
+            pod: "{{ $labels.pod }}"
+          annotations:
+            summary: "High CPU usage on pod {{ $labels.pod }}"
+            description: "CPU usage: {{ $value | humanizePercentage }}"
+            action: "Consider scaling or optimizing"
+
+        # Alert 15: High Memory Usage
+        - alert: HighMemoryUsage
+          expr: |
+            (sum(container_memory_usage_bytes{pod=~"var-.*"}) by (pod) / 
+             sum(container_spec_memory_limit_bytes{pod=~"var-.*"}) by (pod)) > 0.85
+          for: 10m
+          labels:
+            severity: warning
+            component: memory-resource
+            pod: "{{ $labels.pod }}"
+          annotations:
+            summary: "High memory usage on pod {{ $labels.pod }}"
+            description: "Memory usage: {{ $value | humanizePercentage }}"
+            action: "Increase memory limit or investigate memory leak"
+
+    # ========================================================================
+    # GROUP 4: Network & Connectivity Issues
+    # ========================================================================
+    - name: var.dss.network
+      interval: 30s
+      rules:
+        # Alert 16: High Network Errors
+        - alert: HighNetworkErrors
+          expr: |
+            (sum(rate(node_network_receive_errs_total[5m])) +
+             sum(rate(node_network_transmit_errs_total[5m]))) > 0.01
+          for: 5m
+          labels:
+            severity: warning
+            component: network
+          annotations:
+            summary: "High network errors detected"
+            description: "Error rate: {{ $value }}/sec"
+            action: "Investigate network connectivity"
+
+        # Alert 17: Connection Timeout
+        - alert: ConnectionTimeout
+          expr: |
+            var_dss_connection_timeout_total > 10
+          for: 5m
+          labels:
+            severity: warning
+            component: connectivity
+          annotations:
+            summary: "Connection timeouts to dependencies"
+            description: "{{ $value }} timeouts in 5 minutes"
+            action: "Check downstream service health (PostgreSQL, Redis, S3)"
+
+    # ========================================================================
+    # GROUP 5: Deployment & Governance
+    # ========================================================================
+    - name: var.dss.deployment
+      interval: 30s
+      rules:
+        # Alert 18: Deployment Replica Mismatch
+        - alert: DeploymentReplicasMismatch
+          expr: |
+            kube_deployment_spec_replicas{deployment=~"var-.*"} !=
+            kube_deployment_status_replicas_available{deployment=~"var-.*"}
+          for: 5m
+          labels:
+            severity: warning
+            component: deployment
+            deployment: "{{ $labels.deployment }}"
+          annotations:
+            summary: "Deployment replicas not ready"
+            description: "{{ $labels.deployment }} has unavailable replicas"
+            action: "kubectl describe deployment {{ $labels.deployment }} -n var-maracana"
+
+        # Alert 19: StatefulSet Ready Replicas Mismatch
+        - alert: StatefulsetReplicasMismatch
+          expr: |
+            kube_statefulset_status_replicas_ready !=
+            kube_statefulset_status_replicas
+          for: 5m
+          labels:
+            severity: warning
+            component: statefulset
+          annotations:
+            summary: "StatefulSet replicas not ready"
+            description: "Not all replicas are ready"
+
+        # Alert 20: Certificate Expiring Soon
+        - alert: CertificateExpiring
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400 < 7
+          for: 1h
+          labels:
+            severity: warning
+            component: security
+          annotations:
+            summary: "TLS certificate expiring in less than 7 days"
+            description: "Renew certificate immediately"
+
+---
+
+# ============================================================================
+# AlertManager Configuration
+# ============================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: monitoring
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+      slack_api_url: '{{ .Values.alertmanager.slackWebhook }}'
+    
+    route:
+      receiver: 'default'
+      group_by: ['severity', 'component']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      
+      routes:
+        # P0: Direct page to on-call
+        - match:
+            severity: critical
+          receiver: 'pagerduty'
+          continue: true
+          group_wait: 0s
+        
+        # P1: Slack channel alerts
+        - match:
+            severity: warning
+          receiver: 'slack-alerts'
+          group_wait: 1m
+        
+        # ML-specific: Separate channel
+        - match:
+            component: dss-model
+          receiver: 'slack-ml-team'
+    
+    receivers:
+      - name: 'default'
+        slack_configs:
+          - channel: '#var-dss-alerts'
+            title: 'VAR DSS Alert: {{ .GroupLabels.severity }}'
+            text: '{{ range .Alerts }}{{ .Annotations.summary }}\n{{ end }}'
+      
+      - name: 'pagerduty'
+        pagerduty_configs:
+          - service_key: '{{ .Values.pagerduty.serviceKey }}'
+            description: '{{ .GroupLabels.severity }}: {{ .Alerts.Firing | len }} firing'
+      
+      - name: 'slack-alerts'
+        slack_configs:
+          - channel: '#var-dss-engineering'
+            title: '⚠️ VAR DSS Warning: {{ .GroupLabels.component }}'
+      
+      - name: 'slack-ml-team'
+        slack_configs:
+          - channel: '#ml-team-alerts'
+            title: '🤖 ML Alert: {{ .GroupLabels.component }}'
+    
+    inhibit_rules:
+      # Don't alert on warning if critical already firing
+      - source_match:
+          severity: 'critical'
+        target_match:
+          severity: 'warning'
+        equal: ['alertname', 'component']

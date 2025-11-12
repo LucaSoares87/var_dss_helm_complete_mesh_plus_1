@@ -1,0 +1,29 @@
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata: { name: var-dss-mtls, namespace: {{ .Values.global.namespace }} }
+spec:
+  mtls: { mode: {{ .Values.mesh.mtlsMode | default "STRICT" }} }
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata: { name: var-dss-deny-all, namespace: {{ .Values.global.namespace }} }
+spec: {}
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata: { name: var-api-allow-predict, namespace: {{ .Values.global.namespace }} }
+spec:
+  selector: { matchLabels: { app: var-api } }
+  action: ALLOW
+  rules:
+    - from: [ { source: { principals: [ "cluster.local/ns/{{ .Values.global.namespace }}/sa/var-dsscore" ] } } ]
+      to: [ { operation: { ports: [ "80","8000" ], paths: [ "/predict" ] } } ]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata: { name: var-api-allow-health-metrics, namespace: {{ .Values.global.namespace }} }
+spec:
+  selector: { matchLabels: { app: var-api } }
+  action: ALLOW
+  rules:
+    - to: [ { operation: { paths: [ "/health", "/metrics" ] } } ]

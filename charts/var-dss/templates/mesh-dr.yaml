@@ -1,0 +1,21 @@
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata: { name: var-api-dr, namespace: {{ .Values.global.namespace }} }
+spec:
+  host: var-api.{{ .Values.global.namespace }}.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xx: {{ .Values.mesh.traffic.outlierDetection.consecutive5xx }}
+      interval: {{ .Values.mesh.traffic.outlierDetection.interval }}
+      baseEjectionTime: {{ .Values.mesh.traffic.outlierDetection.baseEjectionTime }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata: { name: var-api-canary-dr, namespace: {{ .Values.global.namespace }} }
+spec:
+  host: var-api-canary.{{ .Values.global.namespace }}.svc.cluster.local
+  trafficPolicy:
+    outlierDetection:
+      consecutive5xx: {{ .Values.mesh.traffic.outlierDetection.consecutive5xx }}
+      interval: {{ .Values.mesh.traffic.outlierDetection.interval }}
+      baseEjectionTime: {{ .Values.mesh.traffic.outlierDetection.baseEjectionTime }}

@@ -1,0 +1,17 @@
+{{- if .Values.mesh.enabled }}
+apiVersion: networking.istio.io/v1alpha3
+kind: ServiceEntry
+metadata:
+  name: var-dss-internal
+  namespace: {{ .Release.Namespace }}
+spec:
+  # host fixo e válido – não depende de .Values.service
+  hosts:
+    - var-api.{{ .Release.Namespace }}.svc.cluster.local
+  location: MESH_INTERNAL
+  resolution: DNS
+  ports:
+    - number: 80
+      name: http
+      protocol: HTTP
+{{- end }}

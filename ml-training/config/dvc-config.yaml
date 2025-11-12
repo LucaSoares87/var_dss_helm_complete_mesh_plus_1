@@ -1,0 +1,92 @@
+# ============================================================================
+# VAR DSS - DVC (Data Version Control) Configuration
+# File: ml-training/config/dvc-config.yaml
+# Description: Data versioning, lineage, and artifact management
+# ============================================================================
+
+# Core DVC settings
+['core']
+    # Remote storage for datasets
+    remote = 's3storage'
+    
+    # Auto-add files to DVC
+    autostage = true
+    
+    # Check for updates
+    check_update = false
+    
+    # Analytics
+    analytics = false
+
+# S3 Remote Storage Configuration
+['remote "s3storage"']
+    url = s3://cbf-var-datasets/dvc-storage
+    profile = default
+    region = us-east-1
+
+# S3 Cache Configuration (faster operations)
+['"cache"']
+    s3 = true
+    type = copy
+    dir = /mnt/dvc-cache
+
+# Local cache for development
+['local']
+    type = local
+    url = /mnt/dvc-cache
+
+# ============================================================================
+# DVC Pipeline Stages (Optional - alternative to Airflow)
+# ============================================================================
+
+# stages:
+#   prepare:
+#     cmd: python scripts/prepare_data.py
+#     deps:
+#       - data/raw/
+#     outs:
+#       - data/prepared/
+#     params:
+#       - training.split_ratio
+#
+#   featurize:
+#     cmd: python scripts/featurize.py
+#     deps:
+#       - data/prepared/
+#     outs:
+#       - data/features/
+#     params:
+#       - training.feature_window
+#
+#   train:
+#     cmd: python ml-training/training_pipeline.py
+#     deps:
+#       - data/features/
+#     outs:
+#       - models/model.pkl
+#     metrics:
+#       - metrics.json:
+#           cache: false
+#     params:
+#       - training
+
+# ============================================================================
+# Data Versioning Strategy
+# ============================================================================
+
+# Tagging convention:
+# - v1.0 (initial version)
+# - v1.1 (added new features)
+# - v2.0 (major changes - retrain all models)
+
+# Tracked files:
+# - data/*/train.parquet (DVC tracked)
+# - data/*/val.parquet (DVC tracked)
+# - data/*/test.parquet (DVC tracked)
+# - models/*.pkl (DVC tracked)
+# - metrics.json (DVC tracked - no cache)
+
+# .gitignore entries:
+# /data/ (git ignored, DVC tracked)
+# /models/ (git ignored, DVC tracked)
+# *.parquet (git ignored, DVC tracked)

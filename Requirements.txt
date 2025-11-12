@@ -1,0 +1,28 @@
+# ===================================================================
+# Requisitos do Projeto VAR DSS
+# Instale tudo de uma vez com: pip install -r Requirements.txt
+# ===================================================================
+
+# --- Núcleo da API ---
+fastapi             # Framework da API web
+uvicorn[standard]   # Servidor ASGI para rodar o FastAPI
+python-multipart    # Necessário para FastAPI receber uploads de arquivos
+python-dotenv       # Para carregar variáveis de ambiente (.env)
+
+# --- Banco de Dados ---
+psycopg2-binary     # Driver do PostgreSQL
+
+# --- Machine Learning & Treinamento ---
+scikit-learn        # Pacote principal de ML (importado como 'sklearn')
+tensorflow          # Framework de Deep Learning
+pandas              # Para manipulação e análise de dados
+numpy               # Para computação numérica
+PyYAML              # Para ler os arquivos de configuração .yaml
+
+# --- MLOps (Experiment Tracking) ---
+mlflow              # Para rastrear os experimentos de treinamento
+
+# --- Processamento de Vídeo & Dados ---
+ultralytics         # Para o modelo YOLO (detecção de objetos)
+opencv-python       # Para processamento de vídeo (extração de frames, augmentation)
+yt-dlp              # Para baixar vídeos do YouTube (dataset)

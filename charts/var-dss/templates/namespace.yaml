@@ -1,0 +1,10 @@
+{{- /*
+     Só cria namespace se o chart NÃO estiver sendo instalado já dentro de um namespace.
+     Como você passa "-n var-maracana", na prática isso nem vai renderizar.
+*/ -}}
+{{- if .Values.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaceName | default .Release.Namespace }}
+{{- end }}

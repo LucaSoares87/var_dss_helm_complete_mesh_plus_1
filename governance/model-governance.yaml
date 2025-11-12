@@ -1,0 +1,538 @@
+# ============================================================================
+# VAR DSS - Model Governance Framework
+# File: governance/model-governance.yaml
+# Description: Model lifecycle, approval workflows, SLA targets, compliance
+# ============================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: var-dss-governance
+  namespace: var-default
+data:
+  governance-policy.yaml: |
+    # ========================================================================
+    # VAR DSS Model Governance Framework v1.0
+    # ========================================================================
+
+    model:
+      name: var-handball-detector
+      owner: ml-ops-team
+      domain: "Computer Vision / Sports Analytics"
+      business_impact: "Critical - Impacts referee decisions in real-time"
+      
+      stakeholders:
+        - role: "Data Scientist"
+          responsibility: "Model development, experimentation, metrics"
+          approval_required: false
+          
+        - role: "ML Engineer"
+          responsibility: "Model validation, deployment, performance"
+          approval_required: true
+          
+        - role: "DevOps Engineer"
+          responsibility: "Infrastructure, monitoring, incident response"
+          approval_required: true
+          
+        - role: "Soccer Domain Expert"
+          responsibility: "Domain validation, edge cases, business rules"
+          approval_required: true
+          
+        - role: "Product Owner"
+          responsibility: "Business requirements, feature prioritization"
+          approval_required: false
+
+    # ========================================================================
+    # VERSIONING STRATEGY
+    # ========================================================================
+    
+    versioning:
+      scheme: "semantic"
+      format: "{major}.{minor}.{patch}-{stage}"
+      examples:
+        - "var-handball-detector-1.0.0-dev"
+        - "var-handball-detector-1.1.2-staging"
+        - "var-handball-detector-1.2.0-canary"
+        - "var-handball-detector-1.2.0-prod"
+      
+      version_components:
+        major: "Breaking changes or significant model retraining"
+        minor: "New features or improvements (F1 +2%)"
+        patch: "Bug fixes or minor tweaks (F1 +0.5%)"
+        stage: "dev|staging|canary|prod|archived"
+      
+      retention_policy:
+        - development: "Keep last 5 versions"
+        - staging: "Keep last 3 versions"
+        - canary: "Keep last 2 versions"
+        - production: "Keep last 1 version + 1 rollback candidate"
+        - archived: "Keep for 90 days minimum"
+
+    # ========================================================================
+    # PROMOTION WORKFLOW
+    # ========================================================================
+    
+    promotion:
+      # ---- STAGE 1: Development → Staging ----
+      dev_to_staging:
+        triggers:
+          - manual_promotion: "Data Scientist initiates"
+          - condition: "F1-score >= 0.85 in 5-fold CV"
+          - condition: "No data leakage detected"
+          - condition: "All unit tests passing"
+        
+        approval:
+          required_approvers: ["ML Engineer"]
+          approval_window: "24 hours"
+          notification:
+            - slack: "#ml-team"
+            - email: "ml-team@cbf.example.com"
+        
+        action:
+          - create_mlflow_version: "stage=Staging"
+          - deploy_k8s_staging: "15% resource quota"
+          - notify_stakeholders: "Staging deployment ready"
+        
+        validation_gates:
+          - smoke_tests: "Basic functionality"
+          - performance_tests: "Latency <= 500ms"
+          - data_quality: "No drift detected"
+        
+        duration: "24 hours (1 day)"
+
+      # ---- STAGE 2: Staging → Canary ----
+      staging_to_canary:
+        triggers:
+          - manual_promotion: "ML Engineer approves"
+          - condition: "F1-score >= 0.87 (staging validation)"
+          - condition: "Latency P95 <= 1.5s"
+          - condition: "Error rate < 5%"
+          - condition: "All smoke tests passing"
+        
+        approval:
+          required_approvers: ["ML Engineer", "DevOps", "Soccer Expert"]
+          approval_window: "48 hours"
+          notification:
+            - slack: "#var-dss-promotions"
+            - pagerduty: "alert on approval"
+        
+        action:
+          - canary_weight: "10% traffic"
+          - mirror_traffic: "5% shadow copy"
+          - create_mlflow_version: "stage=Canary"
+          - start_canary_monitoring: "24 hours"
+        
+        validation_gates:
+          - error_rate: "< 10% increase vs prod"
+          - latency: "P95 within ±200ms of baseline"
+          - confidence: "avg >= 0.70"
+          - no_critical_bugs: "0 critical issues"
+        
+        duration: "24 hours (1 day)"
+
+      # ---- STAGE 3: Canary → Production ----
+      canary_to_production:
+        triggers:
+          - manual_promotion: "DevOps initiates"
+          - condition: "0% increase in error rate vs prod"
+          - condition: "P95 latency stable"
+          - condition: "No soccer domain rule violations"
+          - condition: "Canary validation passed (24h)"
+        
+        approval:
+          required_approvers: ["ML Ops", "PO"]
+          approval_window: "24 hours"
+          notification:
+            - slack: "#ops-team"
+            - broadcast: "Stadium managers"
+        
+        action:
+          - gradual_rollout:
+              - step_1: "25% traffic (10 min)"
+              - step_2: "50% traffic (10 min)"
+              - step_3: "75% traffic (10 min)"
+              - step_4: "100% traffic (production)"
+          - update_mlflow_version: "stage=Production"
+          - notify_all_stakeholders: "Go-live completed"
+        
+        validation_gates:
+          - health_checks: "100% passing"
+          - business_metrics: "F1 >= 0.87"
+          - no_regressions: "Accuracy +/- 0.5%"
+        
+        duration: "~40 minutes (gradual rollout)"
+        rollback_trigger: "Error rate > 10% at any stage"
+
+    # ========================================================================
+    # SLA TARGETS & MONITORING
+    # ========================================================================
+    
+    sla:
+      # Availability
+      uptime_target: "99.95%"  # 4h 23m downtime/year
+      downtime_budget_monthly: "21 minutes"
+      
+      # Performance
+      latency_p95: "1.5 seconds"
+      latency_p99: "2.0 seconds"
+      error_rate: "< 2%"
+      
+      # Accuracy
+      model_accuracy: ">= 89%"
+      model_f1_macro: ">= 0.87"
+      handball_recall: ">= 0.85"
+      
+      # Decision Quality
+      decision_traceability: "100%"
+      explainability_coverage: "100% (SHAP)"
+      audit_log_completeness: "100%"
+      
+      # Monitoring
+      monitoring_checks:
+        - accuracy_degradation: "Alert if F1 < 0.85"
+        - latency_spike: "Alert if P95 > 1.5s for 5 min"
+        - error_rate: "Alert if > 5% for 2 min"
+        - feature_drift: "Alert if KL divergence significant"
+        - confidence_low: "Alert if avg confidence < 0.70"
+
+    # ========================================================================
+    # RETRAINING TRIGGERS
+    # ========================================================================
+    
+    retraining:
+      automatic_triggers:
+        - new_labeled_data:
+            threshold: "500+ samples per class"
+            action: "queue_for_retraining"
+            priority: "high"
+        
+        - performance_degradation:
+            threshold: "F1-score drops >= 5%"
+            action: "alert_and_trigger"
+            priority: "critical"
+        
+        - data_distribution_shift:
+            threshold: "KL divergence p-value < 0.05"
+            action: "alert_and_manual_review"
+            priority: "high"
+        
+        - feature_drift:
+            threshold: "Significant drift in key features"
+            action: "manual_review_required"
+            priority: "medium"
+      
+      scheduled_triggers:
+        - monthly_retraining: "First day of each month"
+        - quarterly_full_retrain: "Every 90 days with full dataset"
+      
+      retraining_process:
+        - step_1: "Data export from feature store"
+        - step_2: "Data quality validation"
+        - step_3: "Model training (Airflow DAG)"
+        - step_4: "Comprehensive evaluation"
+        - step_5: "Register in MLflow"
+        - step_6: "Staging deployment"
+        - step_7: "Approval gate (manual)"
+        - step_8: "Canary deployment"
+        - step_9: "Production promotion"
+        timeline: "5-7 days total"
+
+    # ========================================================================
+    # ROLLBACK POLICY
+    # ========================================================================
+    
+    rollback:
+      automatic_triggers:
+        - error_rate_spike: "> 10% for 5 minutes"
+        - accuracy_drop: "> 10% in 1 hour"
+        - critical_bug: "Business rule violation"
+      
+      manual_triggers:
+        - by_role: "ML Ops on-call engineer"
+        - approval_required: false
+        - response_time: "< 5 minutes"
+      
+      rollback_procedure:
+        - step_1: "Declare incident (P0)"
+        - step_2: "Trigger kubernetes rollout undo"
+        - step_3: "Restore previous model version"
+        - step_4: "Validate health checks"
+        - step_5: "Post-incident review"
+        - timeline: "< 15 minutes to stable"
+      
+      post_rollback:
+        - incident_report: "Within 24 hours"
+        - root_cause_analysis: "Within 48 hours"
+        - model_quarantine: "For investigation"
+        - preventive_measures: "Implement safeguards"
+
+    # ========================================================================
+    # COMPLIANCE & AUDIT
+    # ========================================================================
+    
+    compliance:
+      audit_requirements:
+        - all_decisions_logged: "100% of predictions with audit trail"
+        - change_tracking: "Who? When? Why? for every change"
+        - approval_records: "Electronic signature on approvals"
+        - access_logs: "All model access recorded"
+      
+      data_governance:
+        - data_lineage: "Track from source → feature → prediction"
+        - data_retention: "Follow GDPR (72h minimum for audit)"
+        - pii_handling: "PII removed before feature store"
+        - access_control: "RBAC with MFA for production"
+      
+      security:
+        - model_signing: "Cryptographic signature on production models"
+        - secret_rotation: "Quarterly credential rotation"
+        - vulnerability_scanning: "Weekly container scans"
+        - penetration_testing: "Annual security audit"
+      
+      fairness_monitoring:
+        - class_balance: "Monitor distribution per game/stadium"
+        - performance_parity: "Alert if accuracy varies > 5% by stadium"
+        - bias_detection: "Quarterly fairness audit"
+
+    # ========================================================================
+    # ESCALATION MATRIX
+    # ========================================================================
+    
+    escalation:
+      p0_critical:
+        response_time: "5 minutes"
+        path: "Page on-call → Lead Engineer → VP Eng"
+        channels:
+          - pagerduty: "Immediate"
+          - slack: "#ops-team"
+          - phone: "On-call number"
+      
+      p1_high:
+        response_time: "15 minutes"
+        path: "Page on-call → Lead Engineer"
+        channels:
+          - slack: "#var-dss-engineering"
+          - email: "ml-ops@cbf.example.com"
+      
+      p2_medium:
+        response_time: "1 hour"
+        path: "Assign to team member"
+        channels:
+          - slack: "#ml-team"
+
+---
+
+# ========================================================================
+# EXECUTIVE SUMMARY
+# ========================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: var-dss-governance-summary
+  namespace: var-default
+data:
+  summary.md: |
+    # VAR DSS Model Governance - Executive Summary
+    
+    ## Quick Reference
+    
+    **Model**: var-handball-detector  
+    **Owner**: ML Ops Team  
+    **Domain**: Computer Vision / Sports Analytics  
+    **Business Impact**: CRITICAL - Real-time referee support
+    
+    ## Lifecycle at a Glance
+    
+    ```
+    Development (Local)
+         ↓ (F1 >= 0.85)
+    Staging (15% K8s, 24h)
+         ↓ (F1 >= 0.87, ER < 5%)
+    Canary (10% traffic, 24h)
+         ↓ (ER stable, confidence OK)
+    Production (100% traffic)
+         ↓ (If drift detected)
+    Retraining (Automatic or Scheduled)
+    ```
+    
+    ## Key SLA Targets
+    
+    - **Uptime**: 99.95% (21 min/month budget)
+    - **Latency P95**: <= 1.5 seconds
+    - **Error Rate**: < 2%
+    - **Model Accuracy**: >= 89%
+    - **Decision Traceability**: 100%
+    
+    ## Approval Requirements
+    
+    | Stage | Required Approvers | Timeline |
+    |-------|-------------------|----------|
+    | Dev → Staging | ML Engineer | 24h |
+    | Staging → Canary | ML Eng + DevOps + Soccer Expert | 48h |
+    | Canary → Prod | ML Ops + PO | 24h |
+    
+    ## Retraining Triggers
+    
+    ✅ **Automatic**: 500+ new labels  
+    ✅ **Automatic**: F1 drops 5%+  
+    ✅ **Automatic**: Data drift detected  
+    ✅ **Scheduled**: Monthly + Quarterly  
+    
+    ## Rollback
+    
+    - **Automatic**: Error rate > 10%  
+    - **Manual**: ML Ops on-call (no approval needed)  
+    - **Recovery Time**: < 15 minutes
+    
+    ## Monitoring & Alerts
+    
+    🔴 **Critical**: Downtime, error spike, accuracy drop  
+    🟠 **Warning**: Latency high, confidence low, drift  
+    🟡 **Info**: Model update, deployment, health  
+    
+    ## Contact & Escalation
+    
+    **Slack**: #var-dss-engineering  
+    **On-Call**: PagerDuty (P0 only)  
+    **Email**: ml-ops@cbf.example.com
+
+---
+
+# ========================================================================
+# DEPLOYMENT CONFIG - Kubernetes secret for governance policies
+# ========================================================================
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: var-dss-governance-secrets
+  namespace: var-default
+type: Opaque
+data:
+  # Base64 encoded governance policy (reference only)
+  # In production, use Vault or GitOps for secrets management
+  pagerduty_service_key: "{{ .Values.pagerduty.serviceKey | b64enc }}"
+  slack_webhook_critical: "{{ .Values.slack.criticalWebhook | b64enc }}"
+  slack_webhook_alerts: "{{ .Values.slack.alertsWebhook | b64enc }}"
+  mlflow_api_token: "{{ .Values.mlflow.apiToken | b64enc }}"
+
+---
+
+# ========================================================================
+# RBAC - Role-Based Access Control for ML artifacts
+# ========================================================================
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: var-dss-ml-scientist
+  namespace: var-default
+rules:
+  # Read access to training data
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["var-dss-training-data"]
+    verbs: ["get", "list"]
+  
+  # Run training experiments (read MLflow)
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "get", "list"]
+
+---
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: var-dss-ml-engineer
+  namespace: var-default
+rules:
+  # Full access to training
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  
+  # Manage deployments
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch", "update"]
+  
+  # Read logs
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+
+---
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: var-dss-ml-ops
+  namespace: var-default
+rules:
+  # Full cluster admin for ML Ops
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+
+---
+
+# ========================================================================
+# MONITORING DASHBOARD - Track governance compliance
+# ========================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: var-dss-governance-dashboard
+  namespace: monitoring
+data:
+  dashboard.json: |
+    {
+      "dashboard": {
+        "title": "VAR DSS Governance Dashboard",
+        "panels": [
+          {
+            "title": "Model Versions in Production",
+            "targets": [
+              {
+                "expr": "var_dss_model_version_deployed"
+              }
+            ]
+          },
+          {
+            "title": "Days Since Last Retraining",
+            "targets": [
+              {
+                "expr": "(time() - var_dss_model_last_retrained_timestamp) / 86400"
+              }
+            ]
+          },
+          {
+            "title": "Approval Queue Status",
+            "targets": [
+              {
+                "expr": "var_dss_pending_approvals_count"
+              }
+            ]
+          },
+          {
+            "title": "SLA Compliance",
+            "targets": [
+              {
+                "expr": "var_dss_sla_compliance_percentage"
+              }
+            ]
+          },
+          {
+            "title": "Audit Log Volume",
+            "targets": [
+              {
+                "expr": "increase(var_dss_audit_log_entries_total[1d])"
+              }
+            ]
+          }
+        ]
+      }
+    }

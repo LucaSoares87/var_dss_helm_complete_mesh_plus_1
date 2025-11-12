@@ -1,0 +1,19 @@
+# === COPY to values-stadium-<slug>.yaml ===
+global:
+  namespace: "var-<slug>"
+  stadium: "NEW-STADIUM"
+  s3:
+    featureBucket: "s3://cbf-features-<slug>/"
+    modelBucket: "s3://cbf-models/"
+    endpointHost: "minio-<slug>.cbf.example.com"
+  signalThreshold: 0.85
+mesh:
+  traffic:
+    canaryWeightPredict: 0
+    mirrorPredict: false
+vision:
+  replicas: 1
+  resources: { limits: { nvidia.com/gpu: 1 } }
+api: { replicas: 2 }
+dsscore: { replicas: 2 }
+# === END TEMPLATE ===

@@ -1,0 +1,103 @@
+# ====== valores globais ======
+global:
+  namespace: var-maracana
+
+# ============================================================
+# API PRINCIPAL
+# (já está rodando no seu cluster, então deixei parecido)
+# ============================================================
+varApi:
+  enabled: true
+  replicaCount: 2
+  image:
+    repository: ghcr.io/seu-usuario/var-api     # <-- troque pelo seu
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8000
+  envFromSecret: var-api-env
+
+# ============================================================
+# API CANARY
+# -> aqui estava o erro: precisa ser objeto (repository/tag),
+#    porque o template faz .image.repository e .image.tag
+# ============================================================
+varApiCanary:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/seu-usuario/var-api     # <-- troque pelo seu
+    tag: canary                                 # <-- ou outra tag que exista
+    pullPolicy: IfNotPresent
+  service:
+    port: 8000
+  envFromSecret: var-api-env
+
+# ============================================================
+# DSSCORE
+# o template já reclamou de .Values.dsscore.replicas,
+# então deixamos explícito
+# ============================================================
+dsscore:
+  enabled: true
+  replicas: 2
+  image:
+    repository: ghcr.io/seu-usuario/var-dsscore
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    port: 8080
+
+# ============================================================
+# VISION
+# o template também pediu .Values.vision.replicas
+# ============================================================
+vision:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/seu-usuario/var-vision
+    tag: latest
+    pullPolicy: IfNotPresent
+  service:
+    port: 9000
+
+# ============================================================
+# VAULT
+# em algumas execuções o chart chamou vardss.vault.annotations
+# então deixamos o bloco aqui
+# ============================================================
+vault:
+  enabled: false
+  annotations: {}
+
+# ============================================================
+# MESH / ISTIO
+# você tinha warnings de outlierDetection.consecutive5xx
+# vamos manter o bloco mas vazio para não gerar campo desconhecido
+# ============================================================
+mesh:
+  enabled: true
+  traffic:
+    outlierDetection: {}    # evita o warning
+  serviceEntry:
+    enabled: false
+  gateway:
+    enabled: false
+  virtualService:
+    enabled: false
+  destinationRule:
+    enabled: false
+
+# ============================================================
+# INGRESS
+# o chart já reclamou de .Values.ingress.host
+# ============================================================
+ingress:
+  enabled: false
+  host: localhost
+
+# opcional
+testbox:
+  enabled: false

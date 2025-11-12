@@ -1,0 +1,108 @@
+# ============================================================================
+# 2. mesh-virtualservice-resilience.yaml
+# ============================================================================
+# Enhanced VirtualService with advanced retry and timeout strategies
+
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: var-api-vs-resilient
+  namespace: var-maracana
+spec:
+  hosts:
+    - var-dss.example.com
+  gateways:
+    - istio-system/var-dss-gateway
+  
+  http:
+    # Route 1: /predict endpoint with canary + mirror
+    - name: predict-canary
+      match:
+        - uri:
+            prefix: "/predict"
+      route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            port:
+              number: 80
+          weight: 90
+        - destination:
+            host: var-api-canary.var-maracana.svc.cluster.local
+            port:
+              number: 80
+          weight: 10
+      
+      # Shadow traffic to canary (limited %)
+      mirror:
+        host: var-api-canary.var-maracana.svc.cluster.local
+        port:
+          number: 80
+      mirrorPercentage:
+        value: 5.0  # Only 5% mirror (not 100%)
+      mirrorPolicy:
+        omitCookies: true
+      
+      # Timeout with buffer for GPU ops
+      timeout: 3s
+      
+      # Intelligent retry strategy
+      retries:
+        attempts: 3
+        perTryTimeout: 1.5s
+        retryOn: "reset,connect-failure,retriable-4xx,retriable-status-codes"
+        retryHostPredicate:
+          - name: "envoy.retry_host_predicates.previous_hosts"
+          - name: "envoy.retry_host_predicates.filter_unhealth_hosts"
+      
+      # Fault injection for chaos testing (disabled in prod)
+      fault:
+        delay:
+          percentage: 0
+          fixedDelay: 0ms
+        abort:
+          percentage: 0
+          grpcStatus: ""
+    
+    # Route 2: /health endpoint (always stable)
+    - name: health-check
+      match:
+        - uri:
+            prefix: "/health"
+      route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            port:
+              number: 80
+          weight: 100
+      timeout: 1s
+      retries:
+        attempts: 2
+        perTryTimeout: 500ms
+    
+    # Route 3: /metrics endpoint (Prometheus scrape)
+    - name: metrics
+      match:
+        - uri:
+            prefix: "/metrics"
+      route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            port:
+              number: 80
+          weight: 100
+      timeout: 5s
+    
+    # Route 4: Default route (all other paths)
+    - name: default
+      route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            port:
+              number: 80
+          weight: 100
+      timeout: 5s
+      retries:
+        attempts: 2
+        perTryTimeout: 2s
+
+---
