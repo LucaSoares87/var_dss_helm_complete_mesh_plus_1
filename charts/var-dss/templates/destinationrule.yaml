@@ -1,0 +1,12 @@
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: var-api-dr
+  namespace: var-maracana
+spec:
+  host: var-api.var-maracana.svc.cluster.local
+  subsets:
+    - name: stable
+      labels: { version: stable }
+    - name: canary
+      labels: { version: canary }

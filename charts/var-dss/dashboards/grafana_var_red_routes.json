@@ -1,0 +1,115 @@
+{
+  "title": "VAR DSS - RED por Rota",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Pronto",
+      "targets": [
+        {
+          "expr": "var_ready"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Taxa de Requisi\u00e7\u00f5es por Rota",
+      "targets": [
+        {
+          "expr": "sum(rate(var_request_total{route=\"/predict\"}[1m]))"
+        },
+        {
+          "expr": "sum(rate(var_request_total{route=\"/reference/add\"}[1m]))"
+        },
+        {
+          "expr": "sum(rate(var_request_total{route=\"/events/stream\"}[1m]))"
+        }
+      ],
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 20,
+        "h": 8
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Erros por Rota",
+      "targets": [
+        {
+          "expr": "sum(rate(var_request_errors_total{route=\"/predict\"}[1m]))"
+        },
+        {
+          "expr": "sum(rate(var_request_errors_total{route=\"/reference/add\"}[1m]))"
+        },
+        {
+          "expr": "sum(rate(var_request_errors_total{route=\"/events/stream\"}[1m]))"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Lat\u00eancia p95/p99 (/predict)",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(var_request_latency_seconds_bucket{route=\"/predict\"}[5m])) by (le))"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(var_request_latency_seconds_bucket{route=\"/predict\"}[5m])) by (le))"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "stat",
+      "title": "SSE - sil\u00eancio (segundos)",
+      "targets": [
+        {
+          "expr": "var_sse_silence_seconds"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Refer\u00eancias e Vers\u00e3o",
+      "targets": [
+        {
+          "expr": "var_reference_count"
+        },
+        {
+          "expr": "var_embedding_version"
+        }
+      ],
+      "gridPos": {
+        "x": 6,
+        "y": 16,
+        "w": 10,
+        "h": 8
+      }
+    }
+  ]
+}

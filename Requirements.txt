@@ -1,28 +1,23 @@
-# ===================================================================
-# Requisitos do Projeto VAR DSS
-# Instale tudo de uma vez com: pip install -r Requirements.txt
-# ===================================================================
+python-dotenv
+opencv-python
+open_clip_torch
+faiss-cpu
+prometheus-client
 
-# --- Núcleo da API ---
-fastapi             # Framework da API web
-uvicorn[standard]   # Servidor ASGI para rodar o FastAPI
-python-multipart    # Necessário para FastAPI receber uploads de arquivos
-python-dotenv       # Para carregar variáveis de ambiente (.env)
-
-# --- Banco de Dados ---
-psycopg2-binary     # Driver do PostgreSQL
-
-# --- Machine Learning & Treinamento ---
-scikit-learn        # Pacote principal de ML (importado como 'sklearn')
-tensorflow          # Framework de Deep Learning
-pandas              # Para manipulação e análise de dados
-numpy               # Para computação numérica
-PyYAML              # Para ler os arquivos de configuração .yaml
-
-# --- MLOps (Experiment Tracking) ---
-mlflow              # Para rastrear os experimentos de treinamento
-
-# --- Processamento de Vídeo & Dados ---
-ultralytics         # Para o modelo YOLO (detecção de objetos)
-opencv-python       # Para processamento de vídeo (extração de frames, augmentation)
-yt-dlp              # Para baixar vídeos do YouTube (dataset)
+# VAR DSS - Dependências Python
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+python-multipart==0.0.6
+opencv-python==4.8.1.78
+numpy==1.24.3
+scikit-learn==1.3.2
+ultralytics==8.0.223
+torch==2.1.1
+torchvision==0.16.1
+scipy==1.11.4
+python-json-logger==2.0.7
+requests==2.31.0
+Pillow==10.1.0
+pytest==7.4.3
+black==23.12.0

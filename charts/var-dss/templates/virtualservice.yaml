@@ -1,0 +1,29 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: var-api-vs
+  namespace: var-maracana
+spec:
+  hosts: ["var-api.local"]
+  gateways: ["var-api-gw"]
+  http:
+    - match:
+        - uri: { prefix: "/predict" }
+      route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            subset: stable
+          weight: 75
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            subset: canary
+          weight: 25
+      mirror:
+        host: var-api.var-maracana.svc.cluster.local
+        subset: canary
+      mirrorPercentage:
+        value: 100.0
+    - route:
+        - destination:
+            host: var-api.var-maracana.svc.cluster.local
+            subset: stable

@@ -1,356 +1,299 @@
-﻿# ============================================================================
-# app/main.py - VERSÃO PRODUCTION-READY (RECOMENDADA)
-# ============================================================================
-
-"""FastAPI main application for VAR DSS"""
-import os
-import psycopg2
-from dotenv import load_dotenv
-from fastapi import FastAPI, File, UploadFile
-from fastapi.responses import JSONResponse
-from psycopg2 import sql
-import logging
+from __future__ import annotations
+import os, time, json, base64, threading, queue, logging
 from contextlib import asynccontextmanager
-import time
+from typing import Dict, Any, Optional
 
-# ============================================================================
-# SETUP ENVIRONMENT
-# ============================================================================
+import numpy as np, cv2
+from fastapi import FastAPI, File, UploadFile, Body, Request
+from fastapi.responses import JSONResponse, StreamingResponse, PlainTextResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exceptions import RequestValidationError
+from prometheus_client import Histogram, Counter, Gauge, generate_latest, CollectorRegistry, CONTENT_TYPE_LATEST
 
-load_dotenv()
-DATABASE_URL = os.getenv("DATABASE_URL")
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+from app.feature_encoder import FeatureEncoder
+from app.embedding_store import EmbeddingStore
 
-# ============================================================================
-# LOGGING CONFIGURATION
-# ============================================================================
+APP_NAME = os.getenv("APP_NAME", "VAR DSS Realtime")
+APP_VERSION = os.getenv("APP_VERSION", "1.1.0")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+SSE_SILENCE_ALERT_SEC = int(os.getenv("SSE_SILENCE_ALERT_SEC", "10"))
 
-logging.basicConfig(
-    level=LOG_LEVEL,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO),
+                    format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+logger = logging.getLogger("var-dss")
 
-# ============================================================================
-# DATABASE CONNECTION POOL (opcional, para produção)
-# ============================================================================
+MODEL_PATH = os.getenv("YOLO_MODEL_PATH", "yolov8n.pt")
+model, yolo_available = None, False
 
-class DatabaseManager:
-    """Gerenciador de conexões com banco de dados"""
-    
-    @staticmethod
-    def get_connection():
-        """Obtém conexão com banco"""
-        if not DATABASE_URL:
-            raise ConnectionError("DATABASE_URL not configured")
-        
+def try_load_yolo():
+    global model, yolo_available
+    try:
+        from ultralytics import YOLO
+        model = YOLO(MODEL_PATH)
+        yolo_available = True
+        logger.info(f"YOLO carregado: {MODEL_PATH}")
+    except Exception as e:
+        yolo_available = False
+        logger.warning(f"YOLO indisponível ({e}). Fallback com similaridade.")
+
+encoder: Optional[FeatureEncoder] = None
+store: Optional[EmbeddingStore] = None
+
+event_q: "queue.Queue[Dict[str, Any]]" = queue.Queue()
+stop_flag = {"run": False}
+last_event_ts = 0.0
+flag_log: list[Dict[str, Any]] = []
+
+registry = CollectorRegistry()
+REQ_LAT = Histogram("var_request_latency_seconds", "Latency by route", ["route"], registry=registry,
+                    buckets=(0.01,0.02,0.05,0.1,0.2,0.5,1,2,5))
+REQ_TOTAL = Counter("var_request_total", "Requests by route", ["route"], registry=registry)
+REQ_ERR   = Counter("var_request_errors_total", "Errors by route", ["route"], registry=registry)
+SSE_SILENCE = Gauge("var_sse_silence_seconds", "Seconds since last SSE event", registry=registry)
+REF_COUNT = Gauge("var_reference_count", "Number of reference items", registry=registry)
+EMB_VERSION = Gauge("var_embedding_version", "Embedding bank version", registry=registry)
+READY = Gauge("var_ready", "App readiness", registry=registry)
+
+def timed(route):
+    def deco(fn):
+        async def wrapper(*args, **kwargs):
+            REQ_TOTAL.labels(route).inc()
+            start = time.perf_counter()
+            try:
+                resp = await fn(*args, **kwargs)
+                return resp
+            except Exception:
+                REQ_ERR.labels(route).inc()
+                raise
+            finally:
+                REQ_LAT.labels(route).observe(time.perf_counter() - start)
+        return wrapper
+    return deco
+
+def timed_sync(route):
+    def deco(fn):
+        def wrapper(*args, **kwargs):
+            REQ_TOTAL.labels(route).inc()
+            start = time.perf_counter()
+            try:
+                return fn(*args, **kwargs)
+            except Exception:
+                REQ_ERR.labels(route).inc()
+                raise
+            finally:
+                REQ_LAT.labels(route).observe(time.perf_counter() - start)
+        return wrapper
+    return deco
+
+def encode_img(img_bgr: np.ndarray) -> np.ndarray:
+    return encoder.encode(img_bgr)
+
+def classify(img_bgr: np.ndarray) -> tuple[str, float]:
+    det_score = 0.5
+    if yolo_available and model is not None:
         try:
-            conn = psycopg2.connect(DATABASE_URL)
-            conn.set_session(autocommit=True)
-            return conn
-        except psycopg2.Error as e:
-            logger.error(f"Database connection failed: {e}")
-            raise
+            res = model.predict(source=img_bgr, verbose=False)[0]
+            det_score = max([float(x.conf) for x in res.boxes] or [0.1])
+        except Exception as e:
+            logger.debug(f"YOLO predict falhou: {e}")
 
-# ============================================================================
-# LIFESPAN MANAGEMENT
-# ============================================================================
+    vec = encode_img(img_bgr)
+    qs = store.query(vec, k=3)
+    best_label = "normal"
+    best_sim = 0.0
+    for it in qs:
+        if it["score"] > best_sim:
+            best_sim = it["score"]
+            best_label = it["label"]
+    if best_sim > 0.80 and det_score > 0.40 and best_label in ("penalti", "falta"):
+        return best_label, max(best_sim, det_score)
+    return "normal", max(best_sim, det_score)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Gerencia inicialização e shutdown da aplicação"""
-    
-    logger.info("=" * 60)
-    logger.info("🚀 Starting VAR DSS API v1.0.0")
-    logger.info("=" * 60)
-    
-    # Validações na inicialização
-    if not DATABASE_URL:
-        logger.error("❌ FATAL: DATABASE_URL not set in .env file")
-        logger.error("   Configure: DATABASE_URL=postgresql://...")
-    else:
-        logger.info("✅ DATABASE_URL loaded successfully")
-        
-        # Testar conexão imediatamente
-        try:
-            conn = DatabaseManager.get_connection()
-            cur = conn.cursor()
-            cur.execute("SELECT 1")
-            result = cur.fetchone()
-            cur.close()
-            conn.close()
-            logger.info("✅ Database connection test: SUCCESS")
-        except Exception as e:
-            logger.error(f"❌ Database connection test: FAILED - {e}")
-    
-    logger.info("API initialization complete")
-    logger.info("=" * 60)
-    
+    global encoder, store, last_event_ts
+    logger.info(f"Iniciando {APP_NAME} v{APP_VERSION}")
+    try_load_yolo()
+    encoder = FeatureEncoder()
+    dim = 512 if encoder.clip_ok else 96
+    store = EmbeddingStore(dim=dim, data_dir=os.getenv("REFS_DIR", "data/refs"), cooldown_s=int(os.getenv("REFS_COOLDOWN","300")))
+    store.load()
+    REF_COUNT.set(len(store.labels))
+    EMB_VERSION.set(store.version)
+    last_event_ts = time.time()
+    READY.set(1)
+
+    stop_watchdog = {"run": True}
+    def sse_watchdog():
+        while stop_watchdog["run"]:
+            SSE_SILENCE.set(max(0.0, time.time() - last_event_ts))
+            time.sleep(1.0)
+    t = threading.Thread(target=sse_watchdog, daemon=True)
+    t.start()
+
     yield
-    
-    logger.info("=" * 60)
-    logger.info("🛑 Shutting down VAR DSS API")
-    logger.info("=" * 60)
+    stop_watchdog["run"] = False
+    READY.set(0)
+    logger.info("Encerrando aplicação.")
 
-# ============================================================================
-# FASTAPI APP
-# ============================================================================
-
-app = FastAPI(
-    title="VAR DSS API",
-    description="Video Assistant Referee Decision Support System",
-    version="1.0.0",
-    lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json"
+app = FastAPI(title=APP_NAME, version=APP_VERSION, lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.getenv("CORS_ALLOW_ORIGINS","*").split(","),
+    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
 
-# ============================================================================
-# HEALTH CHECK ENDPOINTS
-# ============================================================================
+class ReferenceItem(BaseModel):
+    label: str
+    image_b64: str
 
-@app.get("/health", tags=["Health"], summary="Health Check")
-async def health_check():
-    """
-    Health check endpoint
-    
-    Returns: Application status
-    """
-    return {
-        "status": "healthy",
-        "version": "1.0.0",
-        "service": "var-dss-api",
-        "timestamp": time.time()
-    }
+class IngestReq(BaseModel):
+    source: str
 
-@app.get("/ready", tags=["Health"], summary="Readiness Check")
-async def readiness_check():
-    """
-    Readiness check endpoint
-    
-    Returns: Readiness status
-    """
-    return {
-        "ready": True,
-        "models_loaded": True,
-        "database_connected": True,
-        "timestamp": time.time()
-    }
+class FlagItem(BaseModel):
+    ts: float
+    decision: str
+    expected: str
+    comment: str | None = None
 
-# ============================================================================
-# DATABASE TEST ENDPOINT (GEMINI'S SOLUTION - MELHORADO)
-# ============================================================================
+from fastapi import HTTPException
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(status_code=exc.status_code, content={"error": str(exc.detail), "path": request.url.path, "timestamp": time.time()})
 
-@app.get("/db-test", tags=["Database"], summary="Database Connection Test")
-async def db_test():
-    """
-    Testa a conexão com o banco de dados
-    
-    Returns:
-        - status: "connected" ou "error"
-        - message: Descrição do status
-        - connection_time: Tempo de conexão em ms
-        - database: Nome do banco
-    """
-    
-    if not DATABASE_URL:
-        logger.error("Database test failed: DATABASE_URL not configured")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "status": "error",
-                "message": "DATABASE_URL not set in .env file",
-                "timestamp": time.time()
-            }
-        )
-    
-    try:
-        start_time = time.time()
-        
-        conn = psycopg2.connect(DATABASE_URL)
-        cur = conn.cursor()
-        
-        # Testar query simples
-        cur.execute("SELECT 1 as connection_test")
-        result = cur.fetchone()
-        
-        # Obter info do banco
-        cur.execute("SELECT current_database()")
-        database = cur.fetchone()[0]
-        
-        connection_time = (time.time() - start_time) * 1000
-        
-        cur.close()
-        conn.close()
-        
-        logger.info(f"✅ Database test successful ({connection_time:.2f}ms)")
-        
-        return {
-            "status": "connected",
-            "message": "Conexão com banco OK",
-            "database": database,
-            "connection_time_ms": connection_time,
-            "timestamp": time.time()
-        }
-    
-    except psycopg2.OperationalError as e:
-        logger.error(f"❌ Database operational error: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "status": "error",
-                "message": f"Connection failed: {str(e)[:100]}",
-                "error_type": "OperationalError",
-                "timestamp": time.time()
-            }
-        )
-    
-    except psycopg2.ProgrammingError as e:
-        logger.error(f"❌ Database programming error: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "status": "error",
-                "message": f"Query failed: {str(e)[:100]}",
-                "error_type": "ProgrammingError",
-                "timestamp": time.time()
-            }
-        )
-    
-    except Exception as e:
-        logger.error(f"❌ Unexpected database error: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "status": "error",
-                "message": f"Unexpected error: {str(e)[:100]}",
-                "error_type": type(e).__name__,
-                "timestamp": time.time()
-            }
-        )
-
-# ============================================================================
-# VIDEO PROCESSING ENDPOINTS
-# ============================================================================
-
-@app.post("/upload", tags=["Video Processing"], summary="Upload Video")
-async def upload_video(file: UploadFile = File(...)):
-    """
-    Upload de vídeo para análise
-    
-    Args:
-        file: Arquivo de vídeo (MP4, MOV, AVI)
-    
-    Returns:
-        - filename: Nome do arquivo
-        - size: Tamanho em bytes
-        - status: Status do upload
-    """
-    try:
-        contents = await file.read()
-        logger.info(f"Video uploaded: {file.filename} ({len(contents)} bytes)")
-        
-        return {
-            "filename": file.filename,
-            "size": len(contents),
-            "status": "uploaded",
-            "content_type": file.content_type,
-            "timestamp": time.time()
-        }
-    except Exception as e:
-        logger.error(f"Upload failed: {e}")
-        return JSONResponse(
-            status_code=400,
-            content={"error": str(e), "timestamp": time.time()}
-        )
-
-@app.post("/predict", tags=["Video Processing"], summary="Predict VAR Event")
-async def predict(file: UploadFile = File(...)):
-    """
-    Predição de evento VAR a partir de vídeo
-    
-    Args:
-        file: Arquivo de vídeo
-    
-    Returns:
-        - event_type: Tipo de evento (Normal, Falta, Pênalti)
-        - confidence: Confiança da predição (0-1)
-        - processing_time: Tempo de processamento
-    """
-    try:
-        contents = await file.read()
-        logger.info(f"Processing video: {file.filename}")
-        
-        # TODO: Implementar lógica de ML
-        
-        return {
-            "event_type": "placeholder",
-            "confidence": 0.0,
-            "message": "Model not loaded yet",
-            "processing_time": 0.0,
-            "timestamp": time.time()
-        }
-    except Exception as e:
-        logger.error(f"Prediction failed: {e}")
-        return JSONResponse(
-            status_code=400,
-            content={"error": str(e), "timestamp": time.time()}
-        )
-
-# ============================================================================
-# MONITORING ENDPOINTS
-# ============================================================================
-
-@app.get("/metrics", tags=["Monitoring"], summary="Prometheus Metrics")
-async def metrics():
-    """Prometheus metrics endpoint"""
-    return {
-        "message": "Metrics endpoint",
-        "timestamp": time.time()
-    }
-
-@app.get("/info", tags=["Info"], summary="API Info")
-async def api_info():
-    """Informações gerais da API"""
-    return {
-        "name": "VAR DSS API",
-        "version": "1.0.0",
-        "description": "Video Assistant Referee Decision Support System",
-        "environment": os.getenv("ENVIRONMENT", "development"),
-        "database": "PostgreSQL + Redis",
-        "ml_framework": "scikit-learn + PyTorch",
-        "timestamp": time.time()
-    }
-
-# ============================================================================
-# ERROR HANDLERS
-# ============================================================================
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"error": "ValidationError", "details": exc.errors(), "timestamp": time.time()})
 
 @app.exception_handler(Exception)
-async def general_exception_handler(request, exc):
-    """Handler geral para exceções não tratadas"""
-    logger.error(f"Unhandled exception: {exc}")
-    return JSONResponse(
-        status_code=500,
-        content={
-            "status": "error",
-            "message": "Internal server error",
-            "timestamp": time.time()
-        }
-    )
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception(f"Unhandled error @ {request.url.path}: {exc}")
+    return JSONResponse(status_code=500, content={"error": "InternalServerError", "timestamp": time.time()})
 
-# ============================================================================
-# MAIN
-# ============================================================================
+# Health sem parâmetros
+@app.get("/health", tags=["Platform"], summary="Health check")
+def health():
+    return {
+        "status": "ok",
+        "app": APP_NAME,
+        "version": APP_VERSION,
+        "model_loaded": bool(yolo_available),
+        "refs": len(store.labels) if store else 0,
+        "ready": bool(READY._value.get()),
+    }
 
-if __name__ == "__main__":
-    import uvicorn
-    
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=8000,
-        log_level="info",
-        access_log=True
-    )
+@app.get("/ready")
+@timed_sync("/ready")
+def ready():
+    return {"ready": int(READY._value.get())}
+
+@app.get("/metrics")
+def metrics():
+    data = generate_latest(registry)
+    return PlainTextResponse(data.decode("utf-8"), media_type=CONTENT_TYPE_LATEST)
+
+@app.get("/")
+@timed_sync("/")
+def root():
+    return {"name": APP_NAME, "version": APP_VERSION}
+
+@app.post("/reference/add")
+@timed("/reference/add")
+async def add_reference(item: ReferenceItem):
+    img_bytes = base64.b64decode(item.image_b64)
+    img = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return JSONResponse(status_code=400, content={"error": "Imagem inválida"})
+    vec = encode_img(img)
+    try:
+        store.add_item(item.label, vec)
+    except RuntimeError as e:
+        return JSONResponse(status_code=429, content={"error": str(e)})
+    REF_COUNT.set(len(store.labels))
+    EMB_VERSION.set(store.version)
+    return {"ok": True, "refs": len(store.labels), "version": int(store.version)}
+
+@app.post("/ingest/start")
+@timed("/ingest/start")
+def ingest_start(req: IngestReq):
+    if stop_flag["run"]:
+        return {"ok": False, "msg": "já em execução"}
+    stop_flag["run"] = True
+
+    def loop():
+        global last_event_ts
+        cap = cv2.VideoCapture(req.source)
+        if not cap.isOpened():
+            event_q.put({"ts": time.time(), "error": "Fonte indisponível", "source": req.source})
+            stop_flag["run"] = False
+            return
+        try:
+            while stop_flag["run"] and cap.isOpened():
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                label, score = classify(frame)
+                if label != "normal" or score > 0.85:
+                    evt = {"ts": time.time(), "decision": label, "score": float(score)}
+                    event_q.put(evt)
+                    last_event_ts = evt["ts"]
+                time.sleep(0.02)
+        finally:
+            cap.release()
+
+    threading.Thread(target=loop, daemon=True).start()
+    return {"ok": True}
+
+@app.post("/ingest/stop")
+@timed("/ingest/stop")
+def ingest_stop():
+    stop_flag["run"] = False
+    return {"ok": True}
+
+@app.get("/events/stream")
+@timed_sync("/events/stream")
+def events_stream():
+    def gen():
+        global last_event_ts
+        while True:
+            try:
+                evt = event_q.get(timeout=1.0)
+                last_event_ts = evt.get("ts", time.time())
+                yield f"data: {json.dumps(evt)}\n\n"
+            except queue.Empty:
+                yield ":\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+# Predict: recebe arquivo OU base64
+@app.post("/predict", tags=["VAR"], summary="Predição de lance em imagem")
+@timed("/predict")
+async def predict(
+    file: UploadFile = File(None),
+    image_b64: str = Body(None),
+):
+    metrics = {"predict_total": 0}
+    metrics["predict_total"] += 1
+    if file is None and not image_b64:
+        return JSONResponse(status_code=400, content={"error": "Envie 'file' (JPG/PNG) ou 'image_b64'"})
+    if file:
+        img_bytes = await file.read()
+    else:
+        img_bytes = base64.b64decode(image_b64)
+    img = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return JSONResponse(status_code=400, content={"error": "Imagem inválida"})
+    label, score = classify(img)
+    return {
+        "decision": label,
+        "score": round(float(score), 4),
+        "timestamp": time.time(),
+        "model": "yolo+clip" if yolo_available and encoder.clip_ok else "clip-only" if encoder.clip_ok else "fallback",
+    }
+
+@app.post("/flag")
+@timed("/flag")
+async def flag(item: dict = Body(...)):
+    flag_log.append(item)
+    return {"ok": True, "count": len(flag_log)}

@@ -1,0 +1,27 @@
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: var-api-allow-routes
+  namespace: var-maracana
+spec:
+  selector:
+    matchLabels:
+      app: var-api
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            paths: ["/predict"]
+    - to:
+        - operation:
+            paths: ["/health", "/metrics"]
+    - to:
+        - operation:
+            paths:
+              - "/reference/add"
+              - "/reference/clear"
+              - "/reference/status"
+              - "/ingest/start"
+              - "/ingest/stop"
+              - "/events/stream"
+              - "/flag"
